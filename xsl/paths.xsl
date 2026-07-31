@@ -4,32 +4,34 @@
   xmlns:c="http://www.w3.org/ns/xproc-step" 
   xmlns:cat="urn:oasis:names:tc:entity:xmlns:xml:catalog"
   xmlns:tr="http://transpect.io" 
-  version="2.0"
+  version="3.0"
   exclude-result-prefixes="xs cat tr">
 
   <xsl:import href="http://transpect.io/xslt-util/xslt-based-catalog-resolver/xsl/resolve-uri-by-catalog.xsl"/>
   <xsl:import href="http://transpect.io/xslt-util/resolve-uri/xsl/resolve-uri.xsl"/>
   <xsl:param name="cat:missing-next-catalogs-warning" as="xs:string" select="'no'"/>
-
+  <xsl:param name="collection-uri" as="xs:string?" select="()"/>
+  
   <!-- Calculate a set of parameters for subsequent XProc steps / XSLT transformations.
     The parameters are the URLs of the directories where the tool looks for customized
     settings data (XProc pipelines, XSLT, Schematron, …) for the configuration cascade.
     
     See a description of the configuration file in 
-    https://subversion.le-tex.de/common/pubcoach/trunk/schema/transpect-conf.rng
+    https://github.com/transpect/cascade/blob/master/schema/cascade.rng
     
     See a description of the invocation parameters (file, clades) in 
-    https://subversion.le-tex.de/common/pubcoach/trunk/xpl/paths.xpl
+    https://github.com/transpect/cascade/blob/master/xpl/paths.xpl
     
     If the XML catalog includes (the local copy of) 
-    https://subversion.le-tex.de/common/pubcoach/trunk/xmlcatalog/catalog.xml,
+    https://github.com/transpect/cascade/blob/master/xmlcatalog/catalog.xml,
     this XSLT may be imported by its canonical URL, which is 
     http://transpect.io/cascade/xsl/paths.xsl
     
-    If you want to substitute functions or templates, it is recommended that you do it by
-    inlining the importing XSLT in you XProc pipelines, or by putting the custom XSLT
-    files close to the XProc file so that you can load the customized XSLT using a 
-    relative path.
+    Functions or templates can be overwritten in your project-specific paths.xsl, 
+    the location of which can be given in /Q{http://transpect.io}conf/@paths-xsl-uri
+    in the transpect configuration file.
+    It can be a canonical URI such as http://this.transpect.io/a9s/common/xsl/paths.xsl
+    that can be resolved by the project’s catalog.
     
     The primary customization points are the functions
     
@@ -41,12 +43,24 @@
     tr:target-base-name(): Base name of the target (content repo) file. Default:
       original base name
     As a second input document, the result of calling svn info -\-xml may be supplied.
-    It will be used for the param named transpect-project-uri 
+    It will be used for the param named transpect-project-uri.
 
     In order to include parameters that are passed by the invoking pipeline, the c:param-set document
     of this pipeline is passed to this xsl as the 3rd source document. 
     It will include this param-set’s parameters in the result document (unless these parameters
     have been newly created with possibly different values by this xsl).
+
+    In addition to the XProc steps, there is also an XQuery front-end in the directory cascade/xquery.
+    It needs to run in a BaseX that has a) a Saxon Jar in lib/custom and b) scripts that set the
+    CATALOG (BaseX 10+) or the CATFILE (BaseX 9.x) option like this:
+
+    CATFILE=xmlcatalog/catalog.xml
+    exec java -Dorg.basex.CATALOG=$CATFILE -cp "$CP" $BASEX_JVM org.basex.BaseX "$@"
+
+    This relative catalog location works if the basex directory is in the project directory 
+    (for example, an svn external that points to https://subversion.le-tex.de/common/basex10/)
+    that also contains the project’s xmlcatalog/catalog.xml, and if the BaseX start script
+    is invoked from the project directory.
 
   -->
 
@@ -63,17 +77,24 @@
   that specify the clade that a given content item belongs to -->
   <xsl:param name="clades" as="xs:string?"/>
 
-  <xsl:param name="file" as="xs:string?"/>
+  <xsl:param name="file" as="xs:string"/>
   <xsl:param name="cwd" as="xs:string?"/>
   <xsl:param name="pipeline" as="xs:string?"/><!-- of declarative use only; will probably not be used when processing the content -->
   <xsl:param name="progress" as="xs:string?"/>
   <xsl:param name="progress-to-stdout" as="xs:string?"/>
+  <xsl:param name="all-atts-as-params" as="xs:boolean" select="true()">
+    <!-- If true, all attributes that clades / filename parsing generate will be included in the resulting param-set.
+         There is no obvious reason why it shouldn’t be true. When it was introduced, it was set to false in order
+         to avoid differences in tests. -->
+  </xsl:param>
 
   <xsl:output indent="yes"/>
 
+  <xsl:variable name="tr:conf" select="/tr:conf"/>
+
   <xsl:variable name="tr:conf-content-base-uri" select="/tr:conf/@content-base-uri"/>
 
-  <xsl:variable name="tr:adaptions-path" as="xs:string" 
+  <xsl:variable name="tr:adaptations-path" as="xs:string" 
     select="'http://this.transpect.io/a9s/'"/>
   
   <xsl:variable name="tr:common-path" as="xs:string" 
@@ -95,7 +116,7 @@
     select="$parse-clades-string,
             $parse-file-name[not(name() = $parse-clades-string/name())]" />
 
-  <xsl:template match="* | @*" mode="tr:prequalify-matching-clades tr:conf-filter">
+  <xsl:template match="* | @*" mode="tr:expand-same-as tr:prequalify-matching-clades tr:conf-filter tr:expand-placeholders">
     <xsl:copy>
       <xsl:apply-templates select="@*, *" mode="#current"/>
     </xsl:copy>
@@ -106,10 +127,15 @@
       <xsl:message select="'WARNING: ', string($parse-file-name[name() = 'base']), ' is not a base name, but a full uri. Please check your tr:parse-file-name() override.'"/>
     </xsl:if>
     <xsl:if test="not(/*/self::tr:conf)">
-      <xsl:message select="'Empty or no conf element. Please supply config file.'" terminate="yes"/>
+      <xsl:message select="'Empty or no conf element. Please supply a transpect configuration file.'" terminate="yes"/>
     </xsl:if>
+    <xsl:variable name="expand-same-as" as="document-node(element(tr:conf))">
+      <xsl:document>
+        <xsl:apply-templates select="/" mode="tr:expand-same-as"/>
+      </xsl:document>
+    </xsl:variable>
     <xsl:variable name="prequalify-matching-clades" as="element(tr:conf)">
-      <xsl:apply-templates select="/" mode="tr:prequalify-matching-clades">
+      <xsl:apply-templates select="$expand-same-as" mode="tr:prequalify-matching-clades">
         <xsl:with-param name="clade-name-value-pairs" as="attribute(*)*" tunnel="yes">
           <!-- If a parameter exists in the clades string, it has precedence over a parameter with the same name
           that is derived from the file name. Please note that the <em>role</em> of a clade will translate to the 
@@ -154,7 +180,7 @@
               select="$matching-clades[1]/ancestor-or-self::tr:clade"/>
             <xsl:with-param name="matching-clade" select="$matching-clades[1]" tunnel="yes"/>
             <xsl:with-param name="content-base-uri" select="$tr:conf-content-base-uri" tunnel="yes"/>
-            <xsl:with-param name="code-base-uri" select="$tr:adaptions-path" tunnel="yes"/>
+            <xsl:with-param name="code-base-uri" select="$tr:adaptations-path" tunnel="yes"/>
           </xsl:apply-templates>
         </xsl:variable>
         <xsl:result-document href="cascade/2_conf-filter.xml">
@@ -165,6 +191,14 @@
         </xsl:apply-templates>
       </xsl:otherwise>
     </xsl:choose>
+  </xsl:template>
+
+  <xsl:template match="tr:same-as" mode="tr:expand-same-as">
+    <!-- The schematron in cascade.rng will throw an error if @clade does not point to
+         a single clade (other than the parent clade of the current same-as element) -->
+    <xsl:variable name="referenced-clade" as="element(tr:clade)" 
+      select="//tr:clade[@name = current()/@clade][@role = current()/../@role][not(. is current()/..)]"/>
+    <xsl:copy-of select="$referenced-clade/*[empty(self::tr:param)]"/>
   </xsl:template>
 
   <!--<xsl:template match="/" priority="2">
@@ -201,27 +235,28 @@
       <xsl:choose>
         <xsl:when test="some $nvp in $clade-name-value-pairs
                         satisfies (
-                          (name($nvp) = self::tr:clade/@role and not(string($nvp) = @name))
-                          and
-                          not(some $d in descendant::tr:clade 
-                              satisfies (name($nvp) = $d/@role))) ">
-          <!-- There is no clade of the same role below, and this clade’s name does not match. -->
+                          (name($nvp) = self::tr:clade/@role 
+                           and not(string($nvp) = @name) 
+                           and not(if (self::tr:clade/@name-regex) then matches(string($nvp),self::tr:clade/@name-regex) else false())
+                           and not(some $d in descendant::tr:clade 
+                                   satisfies (name($nvp) = $d/@role))))">
+          <!-- There is no clade of the same role below, and this clade’s name or name-regex does not match. -->
+        </xsl:when>
+        <xsl:when test="exists(current()/@name-regex)
+                        and exists($clade-name-value-pairs[name() = current()/@role][matches(., string(current()/@name-regex))])">
+          <xsl:attribute name="matches" select="'maybe'"/>
+          <xsl:attribute name="name" select="$clade-name-value-pairs[name() = current()/@role][matches(., current()/@name-regex)]"/>
+        </xsl:when>
+        <xsl:when test="exists(current()/@name-regex)
+                        and exists($clade-name-value-pairs[name() = current()/@role][not(matches(., string(current()/@name-regex)))])">
+          <xsl:attribute name="matches" select="'false'"/>
         </xsl:when>
         <xsl:when test="some $ds in descendant-or-self::tr:clade 
                         satisfies (exists($clade-name-value-pairs[name() = $ds/@role][. = ($ds/@file-name-component, $ds/@name)]))">
           <xsl:attribute name="matches" select="'maybe'"/>
         </xsl:when>
-        <xsl:when test="exists(current()/@name-regex)
-          and exists($clade-name-value-pairs[name() = current()/@role][matches(., current()/@name-regex)])">
-          <xsl:attribute name="matches" select="'maybe'"/>
-          <xsl:attribute name="name" select="$clade-name-value-pairs[name() = current()/@role][matches(., current()/@name-regex)]"/>
-        </xsl:when>
-        <xsl:when test="exists(current()/@name-regex)
-          and exists($clade-name-value-pairs[name() = current()/@role][not(matches(., current()/@name-regex))])">
-          <xsl:attribute name="matches" select="'false'"/>
-        </xsl:when>
         <xsl:when test="not(exists(current()/(@name | @name-regex)))
-          and exists($clade-name-value-pairs[name() = current()/@role])">
+                        and exists($clade-name-value-pairs[name() = current()/@role])">
           <xsl:attribute name="matches" select="'maybe'"/>
           <xsl:attribute name="name" select="$clade-name-value-pairs[name() = current()/@role]"/>
         </xsl:when>
@@ -300,14 +335,80 @@
         <xsl:next-match/>
         <xsl:call-template name="tr:other-params"/>
       </xsl:variable>
-      <!-- These are the command line overrides: --> 
-      <xsl:variable name="param-document-params" as="element(c:param)*" select="collection()/c:param-set/c:param"/>
-      <xsl:for-each-group select="$prelim[not(@name = $param-document-params/@name)], $param-document-params" group-by="@name">
-        <xsl:sort select="@name"/>
-        <xsl:sequence select="current-group()[last()]"/>
-      </xsl:for-each-group>
+      <!-- These are the command line overrides: -->
+      <xsl:variable name="param-document-params" as="element(c:param)*" select="collection($collection-uri)/c:param-set/c:param"/>
+      <!-- These are global, clade-independent params in the config: -->
+      <xsl:variable name="global-config-params" as="element(c:param)*">
+        <xsl:apply-templates select="collection($collection-uri)/tr:conf/tr:cascade/tr:param[not(@name = $param-document-params/@name)]" mode="tr:create-paths-doc"/>  
+      </xsl:variable>
+      <xsl:variable name="prelim2" as="element(c:param)+">
+        <xsl:for-each-group select="$prelim[not(@name = $param-document-params/@name)], $param-document-params, $global-config-params" group-by="@name">
+          <xsl:sort select="@name"/>
+          <xsl:sequence select="current-group()[last()]"/>
+        </xsl:for-each-group>  
+      </xsl:variable>
+      <xsl:apply-templates select="$prelim2" mode="tr:expand-placeholders">
+        <xsl:with-param name="all-params" as="element(c:param)+" select="$prelim2" tunnel="yes"/>
+      </xsl:apply-templates>
     </c:param-set>
   </xsl:template>
+  
+  <xsl:template match="c:param[contains(@value, '{$')]" mode="tr:expand-placeholders">
+    <xsl:param name="all-params" as="element(c:param)+" tunnel="yes"/>
+    <xsl:variable name="placeholder-regex" as="xs:string" select="'\{\$([^\}]+)\}'"/>
+    <xsl:copy>
+      <xsl:apply-templates select="@name" mode="#current"/>
+      <xsl:attribute name="value" separator="">
+        <xsl:variable name="prelim" as="xs:string+">
+          <xsl:analyze-string select="@value" regex="{$placeholder-regex}">
+            <xsl:matching-substring>
+              <xsl:sequence select="string($all-params[@name = regex-group(1)]/@value)"/>
+            </xsl:matching-substring>
+            <xsl:non-matching-substring>
+              <xsl:sequence select="."/>
+            </xsl:non-matching-substring>
+          </xsl:analyze-string>
+        </xsl:variable>
+        <xsl:variable name="function-placeholder-regex" as="xs:string" select="'!\s*(\i\c+:\i\c+)\s*\(([^,]+(,[^,]+)*)\)'"/>
+        <xsl:sequence select="string-join($prelim, '')" 
+          use-when="xs:decimal(system-property('xsl:version')) lt 3.0
+                    or 
+                    not(system-property('xsl:supports-higher-order-functions') = 'yes')"/>
+        <xsl:analyze-string select="string-join($prelim)" regex="{$function-placeholder-regex}" 
+          use-when="xs:decimal(system-property('xsl:version')) ge 3.0
+                    and
+                    system-property('xsl:supports-higher-order-functions') = 'yes'">
+            <xsl:matching-substring>
+              <!-- This is not a proper parser! Values (after placeholder expansion) will be treated as strings, and they will be whitespace-normalized. 
+                Omit single or double quotes around the arguments lest they become part of the string arguments. 
+                All commas, even when contained in placeholder expansion strings, will be treated as argument separators. --> 
+              <xsl:variable name="args" as="xs:string+" select="tokenize(regex-group(2), ',') ! normalize-space()"/>
+              <xsl:sequence select="function-lookup(xs:QName(regex-group(1)), 1)($args)"/>
+            </xsl:matching-substring>
+            <xsl:non-matching-substring>
+              <xsl:value-of select="."/>
+            </xsl:non-matching-substring>
+          </xsl:analyze-string>
+      </xsl:attribute>
+    </xsl:copy>
+  </xsl:template>
+  
+  <xsl:function name="tr:floor" as="xs:string">
+    <xsl:param name="name-and-module" as="item()+"/>
+    <xsl:variable name="name" select="$name-and-module[1]"/>
+    <xsl:variable name="modulo" select="for $nam in $name-and-module[2] return xs:integer($nam)"/>
+    <xsl:variable name="prelim" as="xs:string+">
+      <xsl:analyze-string select="$name" regex="\D+0*">
+        <xsl:matching-substring>
+          <xsl:sequence select="."/>
+        </xsl:matching-substring>
+        <xsl:non-matching-substring>
+          <xsl:value-of select="string((xs:integer(.) idiv $modulo) * $modulo)"/>
+        </xsl:non-matching-substring>
+      </xsl:analyze-string>  
+    </xsl:variable>    
+    <xsl:sequence select="string-join($prelim, '')"/>
+  </xsl:function>
   
   <xsl:template match="tr:clade | tr:content" mode="tr:create-paths-doc">
     <xsl:variable name="s9y" as="xs:integer" select="@stack-pos"/>
@@ -322,7 +423,7 @@
     <c:param name="s9y{$s9y}" value="{@name}"/>
     <xsl:if test="$s9y = 1">
       <xsl:variable name="href" select="tr:href-by-content-clade(.)" as="xs:string"/>
-      <xsl:variable name="local-dir-href" as="xs:string" select="tr:resolve-uri-by-catalog($path, $tr:catalog)"/>
+      <xsl:variable name="local-dir-href" as="xs:string?" select="tr:resolve-uri-by-catalog($path, $tr:catalog)"/>
       <xsl:variable name="content-dir-overrides" as="xs:string" select="replace($local-dir-href, '^(.+?)(/+)?$', '$1/override-params.xml')"/>
       <c:param name="repo-href-local" value="{tr:resolve-uri-by-catalog($href, $tr:catalog)}"/>
       <c:param name="repo-href-canonical" value="{$href}"/>
@@ -450,23 +551,22 @@
     <xsl:sequence select="$ext"/>
   </xsl:function>
 
-  <xsl:template name="tr:other-params">
+  <xsl:variable name="tr:other-params" as="element(c:param)+">
     <!-- Disable XSLT-based debugging (whether XProc-based debugging takes place is determined by the XProc debug option, not by a param): -->
     <c:param name="debug" value="'no'"/>
     <c:param name="debug-dir-uri" value="{$debug-dir-uri}"/>
     <c:param name="status-dir-uri" value="{$status-dir-uri}"/>
-    <c:param name="srcpaths" value="yes"/>
     <c:param name="pipeline" value="{$pipeline}"/>
     <c:param name="_params-given-in-clades-string" value="{tr:diagnostic-string($parse-clades-string)}"/>
     <c:param name="_params-given" value="{tr:diagnostic-string($all-atts)}"/>
     <c:param name="_params-from-filename-parsing" value="{tr:diagnostic-string($parse-file-name)}"/>
     <!-- svn: -->
     <c:param name="transpect-project-uri"
-      value="{if (collection()/info/entry) then string-join((collection()/info/entry[1]/url, collection()/info/entry[1]/commit/@revision), '?p=') else ''}"/>
+      value="{if (collection($collection-uri)/info/entry) then string-join((collection($collection-uri)/info/entry[1]/url, collection($collection-uri)/info/entry[1]/commit/@revision), '?p=') else ''}"/>
     <c:param name="transpect-project-revision"
-      value="{if (collection()/info/entry/commit) then collection()/info/entry[1]/commit/@revision else ''}"/>
+      value="{if (collection($collection-uri)/info/entry/commit) then collection($collection-uri)/info/entry[1]/commit/@revision else ''}"/>
     <c:param name="transpect-project-timestamp"
-      value="{if (collection()/info/entry/commit) then collection()/info/entry[1]/commit/date else ''}"/>
+      value="{if (collection($collection-uri)/info/entry/commit) then collection($collection-uri)/info/entry[1]/commit/date else ''}"/>
     <c:param name="progress" value="{$progress}"/>
     <c:param name="progress-to-stdout" value="{$progress-to-stdout}"/>
     <xsl:if test="$interface-language">
@@ -480,6 +580,18 @@
       <c:param name="ext" value="{($all-atts[name() = 'ext'], tr:ext($file))[1]}"/>
       <c:param name="basename" value="{tr:basename($file)}"/>
     </xsl:if>
+    <xsl:if test="$all-atts-as-params">
+      <xsl:apply-templates select="$all-atts" mode="att-to-param"/>
+    </xsl:if>
+  </xsl:variable>
+  
+  <xsl:template match="@*" mode="att-to-param">
+    <c:param name="{name()}" value="{string(.)}"/>
+  </xsl:template>
+
+  <!-- overwrite the named template in your optional project 'paths.xsl' if necessary -->
+  <xsl:template name="tr:other-params">
+    <xsl:sequence select="$tr:other-params"/>
   </xsl:template>
 
 </xsl:stylesheet>

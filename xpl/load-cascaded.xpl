@@ -6,9 +6,10 @@
   xmlns:xs="http://www.w3.org/2001/XMLSchema"
   xmlns:s="http://purl.oclc.org/dsdl/schematron"
   xmlns:tr="http://transpect.io"
-  version="1.0">
+  xmlns:map="http://www.w3.org/2005/xpath-functions/map"
+  version="3.0">
 
-  <p:import href="http://xmlcalabash.com/extension/steps/library-1.0.xpl" />
+<!--  <p:import href="http://xmlcalabash.com/extension/steps/library-1.0.xpl" />-->
   <p:import href="http://transpect.io/xproc-util/store-debug/xpl/store-debug.xpl"/>
 
   <p:declare-step name="load-cascaded" type="tr:load-cascaded">
@@ -27,10 +28,10 @@
     <p:option name="fallback" required="false" select="''"/>
     <p:option name="set-xml-base-attribute" required="false" select="'yes'"/>
     <p:option name="debug" required="false" select="'no'"/>
-    <p:option name="debug-dir-uri" />
+    <p:option name="debug-dir-uri" select="'debug'"/>
 
-    <p:input port="paths" kind="parameter" primary="true"/>
-    <p:input port="source" primary="true" sequence="true">
+    <p:input port="paths" sequence="true"/>
+    <p:input port="source" sequence="true">
       <p:documentation>If we don’t have this dummy primary port, the document(s) on the default readable port may 
         replace the catalog on the catalog port.</p:documentation>
       <p:empty/>
@@ -41,45 +42,60 @@
     <p:output port="result" primary="true"/>
 
     <p:xslt template-name="main" name="load-cascaded-xsl">
-      <p:input port="source">
+      <p:with-input port="source">
         <p:pipe port="catalog" step="load-cascaded"/>
-      </p:input>
-      <p:input port="parameters">
+      </p:with-input>
+      <p:with-option name="parameters" select="map:merge(
+                          (
+                            for $p in //c:param
+                             return map { $p/@name/string() : $p/@value/string() },
+                                    map { 'filename': $filename,
+                                          'fallback': $fallback,
+                                          'set-xml-base-attribute': $set-xml-base-attribute,
+                                          'required': $required }
+                          )
+                        )">
         <p:pipe port="paths" step="load-cascaded"/>
-      </p:input>
-      <p:with-param name="filename" select="$filename"/>
-      <p:with-param name="fallback" select="$fallback"/>
-      <p:with-param name="required" select="$required"/>
-      <p:with-param name="set-xml-base-attribute" select="$set-xml-base-attribute"/>
-      <p:input port="stylesheet">
+      </p:with-option>
+      <p:with-input port="stylesheet">
         <!-- Overwrite the URI resolution for this particular URL in order to be able to provide your own cascaded loader: -->
         <p:document href="http://transpect.io/cascade/xsl/load-cascaded.xsl"/>
-      </p:input>
+      </p:with-input>
     </p:xslt>
+    <p:identity>
+      <p:with-input>
+        <p:pipe port="paths" step="load-cascaded"/>
+      </p:with-input>
+    </p:identity>
+    <p:message select="'#sssssssssssssssssss',{serialize(/*)}">
+    </p:message>
 
     <p:sink/>
-
+    
     <p:choose name="potentially-eval-returned-xsl">
-      <p:xpath-context>
-        <p:pipe port="result" step="load-cascaded-xsl"/>
-      </p:xpath-context>
+      <p:with-input pipe="result@load-cascaded-xsl"/>
       <p:when test="replace(base-uri(/*), '^.+/', '') = concat(replace($filename, '^.+/', ''), '.xsl')">
         <p:xslt template-name="main">
-          <p:with-option name="output-base-uri" select="resolve-uri($filename)"/>
-          <p:input port="source"><p:empty/></p:input>
-          <p:input port="parameters">
+          <p:with-input port="source"><p:empty/></p:with-input>
+          <p:with-option name="parameters" select="merge(
+                          (
+                            for $p in //c:param
+                             return map { $p/@name/string() : $p/@value/string() },
+                                    map { 'output-base-uri': resolve-uri($filename)}
+                          )
+                        )">
             <p:pipe port="paths" step="load-cascaded"/>
-          </p:input>
-          <p:input port="stylesheet">
+          </p:with-option>
+          <p:with-input port="stylesheet">
             <p:pipe port="result" step="load-cascaded-xsl"/>
-          </p:input>
+          </p:with-input>
         </p:xslt>
       </p:when>
       <p:otherwise>
         <p:identity>
-          <p:input port="source">
+          <p:with-input port="source">
             <p:pipe port="result" step="load-cascaded-xsl"/>
-          </p:input>
+          </p:with-input>
         </p:identity>
       </p:otherwise>
     </p:choose>
@@ -93,7 +109,6 @@
 
   </p:declare-step>
 
-
   <!-- step load-cascaded-binary: retrieve an uri for a binary file
        input example: idml/templates/two-column-layout.idml
        output will be /tr:result[@uri] -->
@@ -104,25 +119,30 @@
     <p:option name="fallback" required="false" select="''"/>
     <p:option name="result-with-file-prefix" required="false" select="'no'"/>
     <p:option name="debug" required="false" select="'no'"/>
-    <p:option name="debug-dir-uri" />
-
-    <p:input port="paths" kind="parameter" primary="true"/>
+    <p:option name="debug-dir-uri" select="'debug'"/>
+    <p:input port="paths" primary="true"/>
     <p:output port="result" primary="true"/>
 
     <p:xslt template-name="return-cascade-paths">
-      <p:with-param name="filename" select="$filename"/>
-      <p:with-param name="fallback" select="$fallback"/>
-      <p:input port="source"><p:empty/></p:input>
-      <p:input port="parameters">
+      <p:with-input port="source"><p:empty/></p:with-input>
+      <p:with-option name="parameters" select="merge(
+                          (
+                            for $p in //c:param
+                             return map { $p/@name/string() : $p/@value/string() },
+                                    map { 'filename': $filename,
+                                          'fallback': $fallback
+                                        }
+                          )
+                        )">
         <p:pipe port="paths" step="load-cascaded-binary"/>
-      </p:input>
-      <p:input port="stylesheet">
+      </p:with-option>
+      <p:with-input port="stylesheet">
         <p:document href="http://transpect.io/cascade/xsl/load-cascaded.xsl"/>
-      </p:input>
+      </p:with-input>
     </p:xslt>
 
     <p:for-each name="cascade-directory-list">
-      <p:iteration-source select="/tr:results/tr:result"/>
+      <p:with-input select="/tr:results/tr:result"/>
       <p:try>
         <p:group>
           <p:directory-list>
@@ -131,11 +151,11 @@
         </p:group>
         <p:catch>
           <p:identity>
-            <p:input port="source">
+            <p:with-input port="source">
               <p:inline>
                 <c:directory-unavailable/>
               </p:inline>
-            </p:input>
+            </p:with-input>
           </p:identity>
         </p:catch>
       </p:try>
@@ -144,12 +164,14 @@
     <p:wrap-sequence wrapper="directories" />
 
     <p:xslt template-name="return-cascaded-binary-uri">
-      <p:with-param name="filename" select="$filename"/>
-      <p:with-param name="required" select="$required"/>
-      <p:with-param name="binary-resultpath-with-file-prefix" select="$result-with-file-prefix"/>
-      <p:input port="stylesheet">
+      <p:with-option name="parameters" select="map { 
+                                                    'filename': $filename,
+                                                    'required': $required,
+                                                    'binary-resultpath-with-file-prefix': $result-with-file-prefix
+                                                    }"/>
+      <p:with-input port="stylesheet">
         <p:document href="http://transpect.io/cascade/xsl/load-cascaded.xsl"/>
-      </p:input>
+      </p:with-input>
     </p:xslt>
 
   </p:declare-step>
@@ -158,22 +180,25 @@
     <p:documentation>Loads all documents of a specific name from the path cascade. 
     With the default order of 'least-specific-first', the most generic document will be first, the most specific last.
     The option 'order' may be set to 'most-specific-first'.</p:documentation>
-    <p:option name="filename" required="true"/>
     <p:option name="order" select="'least-specific-first'"/>
-    <p:input port="paths" kind="parameter" primary="true"/>
+    <p:input port="paths" primary="true"/>
     <p:output port="result" primary="true" sequence="true">
       <p:pipe port="secondary" step="xslt-load-whole-cascade"/>
     </p:output>
     <p:xslt name="xslt-load-whole-cascade" template-name="main">
-      <p:input port="source">
+      <p:with-input port="source">
         <p:empty/>
-      </p:input>
-      <p:input port="parameters">
+      </p:with-input>
+      <p:with-option name="parameters" select="merge(
+                          (
+                            for $p in //c:param
+                             return map { $p/@name/string() : $p/@value/string() },
+                                    map { 'order': $order }
+                          )
+                        )">
         <p:pipe port="paths" step="load-whole-cascade"/>
-      </p:input>
-      <p:with-param name="filename" select="$filename"/>
-      <p:with-param name="order" select="$order"/>
-      <p:input port="stylesheet">
+      </p:with-option>
+      <p:with-input port="stylesheet">
         <p:inline>
           <xsl:stylesheet version="2.0">
             <xsl:param name="filename" as="xs:string"/>
@@ -234,7 +259,7 @@
             </xsl:template>
           </xsl:stylesheet>
         </p:inline>
-      </p:input>
+      </p:with-input>
     </p:xslt>
     <p:sink/>
   </p:declare-step>

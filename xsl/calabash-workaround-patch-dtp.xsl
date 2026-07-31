@@ -37,20 +37,19 @@
         <p:sink/>
       </xsl:if>
       <p:identity>
-        <p:input port="source">
+        <p:with-input port="source">
           <xsl:if test="not($result-connection)">
             <p:pipe port="result" step="__I_D_E_N_T_I_T_Y__"/>
           </xsl:if>
           <xsl:sequence select="$result-connection"/>
           <xsl:comment>report connections go here:</xsl:comment>
           <xsl:sequence select="$report-connection"/>
-        </p:input>
+        </p:with-input>
       </p:identity>
       <p:wrap-sequence wrapper="c:wrapper"/>
       <!-- use p:xslt to add the xml:base attribute, since p:add-attribute can reorder existing attributes -->
       <p:xslt name="add_xml-base_attribute">
-        <p:input port="parameters"><p:empty/></p:input>
-        <p:with-param name="base-uri" select="base-uri()">
+        <p:with-option name="base-uri" select="base-uri(/*)">
           <xsl:choose>
             <xsl:when test="$result-connection">
               <xsl:sequence select="$result-connection"/>
@@ -62,10 +61,10 @@
               <p:pipe port="{$primary-input/@port}" step="{@name}"/>-->
             </xsl:otherwise>
           </xsl:choose>
-        </p:with-param>
-        <p:input port="stylesheet">
+        </p:with-option>
+        <p:with-input port="stylesheet">
           <p:inline>
-            <xslo:stylesheet version="2.0">
+            <xslo:stylesheet version="3.0">
               <xslo:param name="base-uri"/>
               <xslo:template match="/* | /*/*[1]">
                 <xslo:copy>
@@ -78,7 +77,7 @@
               </xslo:template>
             </xslo:stylesheet>
           </p:inline>
-        </p:input>
+        </p:with-input>
       </p:xslt>
     </xsl:copy>
   </xsl:template>
