@@ -31,7 +31,20 @@
 
   <xsl:variable name="catalog" as="document-node(element(cat:catalog))?" select="collection()[cat:catalog]"/>
 
-  <xsl:variable name="catalog-resolved-fallback" as="xs:string" select="tr:resolve-uri-by-catalog($fallback, $catalog)"/>
+  <xsl:variable name="catalog-resolved-fallback" as="xs:string?" 
+    select="if (normalize-space($fallback) and exists($catalog/cat:catalog))
+            then tr:resolve-uri-by-catalog($fallback, $catalog)
+            else ()">
+    <!-- is there a catalog on the primary port at all?
+    Anyway, there was an error triggered maybe by https://github.com/transpect/cascade/commit/c5474ad125c: 
+    Type error at char 37 in expression in xsl:variable/@select on line 34 column 122 of load-cascaded.xsl:
+  XPTY0004  An empty sequence is not allowed as the second argument of tr:resolve-uri-by-catalog()
+at variable catalog-resolved-fallback on line 34 of load-cascaded.xsl:
+     invoked by global variable catalog-resolved-fallback at file:/opt/transpect/cascade/xsl/load-cascaded.xsl#34
+at template return-cascade-paths on line 50 of load-cascaded.xsl …
+So we allow this string to be empty for the time being. 
+    -->
+  </xsl:variable>
 
   <xsl:variable name="cascade" as="xs:string*"
     select="($s9y1-path, $s9y2-path, $s9y3-path, $s9y4-path, $s9y5-path, $s9y6-path, $s9y7-path, $s9y8-path, $s9y9-path)"/>
